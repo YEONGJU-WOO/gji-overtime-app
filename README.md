@@ -1,36 +1,101 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Overtime Hub - 초과근무 스마트 집계 웹앱
 
-## Getting Started
+**Overtime Hub**는 직원의 월별 근무현황 엑셀 파일(.xlsx)들을 여러 개 드래그 앤 드롭으로 간편하게 업로드하여 연도별, 월별, 구분별(평일/주말/휴일)로 초과근무 시간을 자동 분석하고 집계하는 프리미엄 웹 서비스입니다. 
 
-First, run the development server:
+실제 기업이나 공공기관에서 사용하는 복잡한 2단 병합 헤더 구조를 완벽하게 자동으로 분석하고 정규화 처리를 거쳐 정밀한 집계를 수행합니다.
 
+---
+
+## 주요 기능
+1. **드래그 앤 드롭 파일 업로드**: 여러 개의 `.xlsx` 파일을 동시에 끌어다 놓아 한 번에 통합 집계할 수 있습니다.
+2. **2단 헤더 및 병합셀 자동 탐색**: `출근기록`, `소정근무시간`, `초과근무`, `구분`, `근무일` 등의 핵심 키워드를 스캔하여 헤더의 높이나 위치가 조금 다른 엑셀 파일도 유연하게 보정하여 읽습니다.
+3. **엄격한 데이터 필터링**:
+   - **소계 행 자동 제외**: `직급` 컬럼에 "소계"가 들어있는 행(예: `소계(주)`)은 집계 합산에서 지능적으로 제외합니다.
+   - **출장 행 자동 제외**: 출장 등으로 인해 `출근` 기록과 `퇴근` 기록이 모두 없는 경우, 출장으로 간주하여 집계 대상에서 제외합니다.
+4. **유연한 시간 파싱 엔진**: Excel 소수점 비율 형태(Excel Time 실수), 문자열 시분 포맷(예: `02:30`, `1:15`), 소수점 시간(예: `2.5`시간), 텍스트 한글 포함 포맷(예: `2시간 30분`, `40분`) 등을 모두 분 단위 정수로 안전하게 변환하여 계산합니다.
+5. **연월 자동 매핑**: 근무일 컬럼(I열)에서 연월 정보를 우선 추출하고, 실패할 경우 파일명 패턴(예: `25.07.xlsx` -> `2025년 7월`)을 분석해 2024~2026년 대상을 자동으로 할당합니다. (2자리 연도는 2000년대로 자동 매핑)
+6. **동일 연월 중복 경고**: 같은 연월에 해당하는 파일이 중복 업로드되었을 경우 경고 메시지를 노출하고 해당 데이터들을 완만히 병합(합산)합니다.
+7. **정렬 및 다차원 데이터 내보내기**:
+   - 연도별 요약, 월별 상세, 파일별 결과를 인터랙티브하게 즉각 정렬할 수 있습니다.
+   - Excel 한글 인코딩 깨짐을 예방하기 위해 UTF-8 BOM이 적용된 **CSV 파일 다운로드** 기능을 지원합니다.
+8. **상세 디버그 로그**: 파일별로 "행 데이터 보기"를 통해 어떤 행이 소계로 제외되었고, 어떤 행이 출장으로 제외되었으며, 각각 파싱된 시간은 몇 분인지 투명하게 브라우저 내에서 모달 형태로 실시간 조회할 수 있습니다.
+
+---
+
+## 기술 스택
+- **프론트엔드/백엔드 통합**: Next.js 14+ (App Router, TypeScript)
+- **엑셀 파싱 라이브러리**: `xlsx` (SheetJS)
+- **스타일링**: Vanilla CSS Modules (Variables 기반 프리미엄 다크/라이트 하이브리드 어드민 UI)
+- **테스트**: `vitest`
+
+---
+
+## 시작하기 (로컬 실행 방법)
+
+### 1. 패키지 설치
+Next.js 프로젝트가 포함된 `overtime-app` 폴더 내에서 종속성 패키지를 설치합니다.
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd overtime-app
+npm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 2. 로컬 개발 서버 실행
+개발 모드에서 서버를 띄워 대시보드 화면을 확인합니다.
+```bash
+npm run dev
+```
+브라우저에서 `http://localhost:3000`으로 접속하면 시각적으로 수려한 대시보드를 즉시 사용하실 수 있습니다.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 3. 검증 테스트 실행 (Vitest)
+비즈니스 룰 및 예외 처리 8가지 핵심 시나리오(정상 행, 소계 제외, 출장 제외, 주말/휴일 분류, NBSP 공백 정규화, 연월 판별 우선순위 등)를 검증하는 테스트 코드를 실행합니다.
+```bash
+npm run test
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### 4. 프로덕션 빌드 및 실행
+실제 운영 환경에 맞게 고성능 독립형(Standalone) 모드로 앱을 빌드 및 시작합니다.
+```bash
+npm run build
+npm run start
+```
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## Docker 실행 방법
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+컨테이너 환경에서 실행하고 싶다면 제공된 Dockerfile을 통해 단일 이미지를 손쉽게 빌드할 수 있습니다.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### 1. 도커 이미지 빌드
+```bash
+docker build -t overtime-hub .
+```
 
-## Deploy on Vercel
+### 2. 도커 컨테이너 구동
+```bash
+docker run -p 3000:3000 overtime-hub
+```
+컨테이너 구동 후 `http://localhost:3000`으로 접속하여 업무에 즉각 활용하실 수 있습니다.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+---
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## 배포 가이드 (Vercel 및 기타 플랫폼)
+
+### 1. Vercel 원클릭 배포 (가장 추천)
+본 웹앱은 Next.js 단일 리포지토리로 설계되어 프론트엔드와 파서 API를 완벽하게 한 곳에 통합하고 있습니다.
+1. 이 프로젝트를 개인 GitHub 리포지토리에 푸시합니다.
+2. [Vercel](https://vercel.com)에 로그인 후 "Add New > Project"를 누릅니다.
+3. 방금 푸시한 GitHub 리포지토리를 선택하고 **Deploy**를 클릭하면 1분 안에 배포가 완료되어 전 세계 어디서든 사용 및 공유 가능한 전용 HTTPS URL이 생성됩니다.
+4. 별도의 복잡한 백엔드 서버 구축 및 추가 비용이 전혀 발생하지 않아 유지 관리가 극도로 용이합니다.
+
+### 2. Render / Railway 배포
+Docker 컨테이너 형태로 바로 구동하고 싶다면 Render 또는 Railway 등의 서버형 배포 플랫폼을 사용합니다.
+- 플랫폼에 프로젝트 리포지토리를 연동한 후, 배포 환경 설정에서 `Dockerfile`을 감지하도록 지정하고 포트 `3000`번을 바인딩하면 즉시 안정적으로 클라우드 배포가 이루어집니다.
+
+---
+
+## 파싱 및 비즈니스 룰 세부 동작 규칙
+- **문자열 정규화**: 셀 값의 `None`, `undefined`, 빈 공백문자 및 `\u00A0`(NBSP, Non-Breaking Space) 등을 지능적으로 빈 값(`null`)으로 리셋하고, 텍스트 데이터의 좌우 공백을 완벽히 트리밍합니다.
+- **소계 판단**: 직급 필드에 "소계" 텍스트 포함 시 제외.
+- **출장 판단**: `출근` 컬럼(J열)과 `퇴근` 컬럼(K열)이 모두 비어 있으면 출장으로 자동 판정하고 초과근무 시간 합산에서 제외(0분).
+- **구분 분류**: 근무 구분 필드가 "평일", "주말", "휴일"인 경우에만 승인하고, 그 외 비표준 데이터는 "unknown" 처리한 뒤 집계에서 보호하고 상세 경고 로그에 남깁니다.
+- **시간 매핑**: `HH:MM` 형태는 물론이고, 실수 및 정수 시간, 소수 시간 포맷 등을 전부 아우릅니다. Excel Time의 24시간 비율 소수값(0.0694 등) 역시 완만히 역산하여 분 단위로 정밀하게 환원합니다.
