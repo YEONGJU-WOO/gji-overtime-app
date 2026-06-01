@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { detectYearMonth } from './detector';
-import { parseOvertimeToMinutes } from './calculator';
+import { parseOvertimeToMinutes, TimeInterval, mergeIntervals, deductBreakTime } from './calculator';
 
 // 파싱 결과 및 행별 디버그 데이터 인터페이스 정의
 export interface RowDebugInfo {
@@ -12,7 +12,7 @@ export interface RowDebugInfo {
   checkOut: string | null;
   rawOvertime: any;
   parsedOvertimeMinutes: number;
-  status: 'success' | 'excluded_subtotal' | 'excluded_business_trip' | 'excluded_unknown_category' | 'excluded_duplicate_date' | 'failed_parsing';
+  status: 'success' | 'excluded_subtotal' | 'excluded_business_trip' | 'excluded_card_missing' | 'excluded_unknown_category' | 'excluded_duplicate_date' | 'failed_parsing';
   reason?: string;
 }
 
@@ -24,6 +24,7 @@ export interface FileParseResult {
   processedRows: number;
   subtotalExcludedRows: number;
   businessTripExcludedRows: number;
+  cardMissingExcludedRows: number;
   unknownCategoryExcludedRows: number;
   duplicateExcludedRows: number;
   failedRows: number;
@@ -42,7 +43,6 @@ export interface FileParseResult {
  */
 export function normalizeString(val: any): string | null {
   if (val === null || val === undefined) return null;
-  // NBSP (\u00A0)를 일반 공백으로 치환하고 앞뒤 공백 트리밍
   const str = String(val).replace(/\u00A0/g, ' ').trim();
   return str === '' ? null : str;
 }
@@ -111,12 +111,25 @@ export function parseExcelFile(buffer: Buffer, filename: string): FileParseResul
   // 2. 동적 헤더 탐색 및 매핑
   // 4~5행의 2단 구조를 탐색하기 위해 상위 10행을 분석하여 주요 키워드의 인덱스를 찾아냅니다.
   let colIdxC = 2;  // C열 (직급 / 소계용)
+  let colIdxD = 3;  // D열 (근무유형)
   let colIdxG = 6;  // G열 (요일)
   let colIdxH = 7;  // H열 (구분)
   let colIdxI = 8;  // I열 (근무일)
   let colIdxJ = 9;  // J열 (출근)
   let colIdxK = 10; // K열 (퇴근)
   let colIdxP = 15; // P열 (초과근무)
+  let colIdxM = 12; // M열 (소정시작)
+  let colIdxN = 13; // N열 (소정종료)
+
+  // 근태 상세 시작/종료 컬럼 (기본값)
+  let colIdxAC = 28; // AC열 (관내출장 출발)
+  let colIdxAD = 29; // AD열 (관내출장 귀원)
+  let colIdxAI = 34; // AI열 (관외출장 시작)
+  let colIdxAJ = 35; // AJ열 (관외출장 종료)
+  let colIdxAN = 39; // AN열 (대외활동 시작)
+  let colIdxAO = 40; // AO열 (대외활동 종료)
+  let colIdxAV = 47; // AV열 (휴가 시작)
+  let colIdxAW = 48; // AW열 (휴가 종료)
   
   let headerFound = false;
   let headerRowIndex = 4; // 기본은 5행 (0-indexed 4)
@@ -156,21 +169,29 @@ export function parseExcelFile(buffer: Buffer, filename: string): FileParseResul
   scanRows.push(rows[headerRowIndex]); // 메인 헤더 (예: 5행)
 
   // 각 열 위치를 동적으로 매핑
-  // scanRows를 돌면서 각 컬럼 인덱스 매핑
-  // 5행(메인 헤더)을 우선 매핑하되 없는 경우 4행 참고
   const mainHeaderRow = rows[headerRowIndex] || [];
   const parentHeaderRow = headerRowIndex > 0 ? (rows[headerRowIndex - 1] || []) : [];
 
   // 각 열 위치를 동적으로 매핑
-  // scanRows를 돌면서 각 컬럼 인덱스 매핑
-  // 5행(메인 헤더)을 우선 매핑하되 없는 경우 4행 참고
   let dynIdxC = -1;
+  let dynIdxD = -1; // D열 (근무유형)
   let dynIdxG = -1;
   let dynIdxH = -1;
   let dynIdxI = -1;
   let dynIdxJ = -1;
   let dynIdxK = -1;
   let dynIdxP = -1;
+  let dynIdxM = -1;
+  let dynIdxN = -1;
+
+  let dynIdxAC = -1;
+  let dynIdxAD = -1;
+  let dynIdxAI = -1;
+  let dynIdxAJ = -1;
+  let dynIdxAN = -1;
+  let dynIdxAO = -1;
+  let dynIdxAV = -1;
+  let dynIdxAW = -1;
 
   for (let c = 0; c < Math.max(mainHeaderRow.length, parentHeaderRow.length); c++) {
     const valMain = normalizeString(mainHeaderRow[c]);
@@ -204,16 +225,72 @@ export function parseExcelFile(buffer: Buffer, filename: string): FileParseResul
     if (valMain === '초과근무' && dynIdxP === -1) {
       dynIdxP = c;
     }
+    // 8) 소정시작 (M열) - 소정근무시간 하위의 '시작'
+    if (valMain === '시작' && valParent === '소정근무시간' && dynIdxM === -1) {
+      dynIdxM = c;
+    }
+    // 9) 소정종료 (N열) - 소정근무시간 하위의 '종료'
+    if (valMain === '종료' && valParent === '소정근무시간' && dynIdxN === -1) {
+      dynIdxN = c;
+    }
+    // 근무유형 (D열)
+    if ((valMain === '근무유형' || valParent === '근무유형' || valMain === '근무형태' || valParent === '근무형태' || valMain === '유형' || valParent === '유형') && dynIdxD === -1) {
+      dynIdxD = c;
+    }
+
+    // 10) 관내출장 출발/귀원
+    if (valParent === '관내출장' && valMain === '출발' && dynIdxAC === -1) {
+      dynIdxAC = c;
+    }
+    if (valParent === '관내출장' && valMain === '귀원' && dynIdxAD === -1) {
+      dynIdxAD = c;
+    }
+
+    // 11) 관외출장 시작/종료
+    if ((valParent === '관,국외출장현황' || valParent === '관외출장') && valMain === '시작' && dynIdxAI === -1) {
+      dynIdxAI = c;
+    }
+    if ((valParent === '관,국외출장현황' || valParent === '관외출장') && valMain === '종료' && dynIdxAJ === -1) {
+      dynIdxAJ = c;
+    }
+
+    // 12) 대외활동 시작/종료
+    if (valParent === '대외활동' && valMain === '시작' && dynIdxAN === -1) {
+      dynIdxAN = c;
+    }
+    if (valParent === '대외활동' && valMain === '종료' && dynIdxAO === -1) {
+      dynIdxAO = c;
+    }
+
+    // 13) 휴가 시작/종료
+    if ((valParent === '휴가현황' || valParent === '휴가') && valMain === '시작' && dynIdxAV === -1) {
+      dynIdxAV = c;
+    }
+    if ((valParent === '휴가현황' || valParent === '휴가') && valMain === '종료' && dynIdxAW === -1) {
+      dynIdxAW = c;
+    }
   }
 
   // 발견된 유효한 인덱스만 동적 반영, 그 외에는 디폴트 인덱스 유지
   if (dynIdxC !== -1) colIdxC = dynIdxC;
+  if (dynIdxD !== -1) colIdxD = dynIdxD;
   if (dynIdxG !== -1) colIdxG = dynIdxG;
   if (dynIdxH !== -1) colIdxH = dynIdxH;
   if (dynIdxI !== -1) colIdxI = dynIdxI;
   if (dynIdxJ !== -1) colIdxJ = dynIdxJ;
   if (dynIdxK !== -1) colIdxK = dynIdxK;
   if (dynIdxP !== -1) colIdxP = dynIdxP;
+  if (dynIdxM !== -1) colIdxM = dynIdxM;
+  if (dynIdxN !== -1) colIdxN = dynIdxN;
+
+  if (dynIdxAC !== -1) colIdxAC = dynIdxAC;
+  if (dynIdxAD !== -1) colIdxAD = dynIdxAD;
+  if (dynIdxAI !== -1) colIdxAI = dynIdxAI;
+  if (dynIdxAJ !== -1) colIdxAJ = dynIdxAJ;
+  if (dynIdxAN !== -1) colIdxAN = dynIdxAN;
+  if (dynIdxAO !== -1) colIdxAO = dynIdxAO;
+  if (dynIdxAV !== -1) colIdxAV = dynIdxAV;
+  if (dynIdxAW !== -1) colIdxAW = dynIdxAW;
 
   if (!headerFound) {
     warnings.push('헤더 영역을 자동으로 탐색하지 못하여 기본 컬럼 위치를 사용하여 파싱을 시도합니다.');
@@ -261,6 +338,7 @@ export function parseExcelFile(buffer: Buffer, filename: string): FileParseResul
   let processedRows = 0;
   let subtotalExcludedRows = 0;
   let businessTripExcludedRows = 0;
+  let cardMissingExcludedRows = 0;
   let unknownCategoryExcludedRows = 0;
   let duplicateExcludedRows = 0;
   let failedRows = 0;
@@ -341,9 +419,18 @@ export function parseExcelFile(buffer: Buffer, filename: string): FileParseResul
       seenDates.add(dateStr);
     }
 
-    // 출장 간주 행 판별 (출근, 퇴근이 모두 비어있는 경우)
-    if (isBusinessTripRow(checkIn, checkOut)) {
-      businessTripExcludedRows++;
+    // 근태현황 및 추가 근태 시작/종료 컬럼으로부터 근태 이슈 여부 확인
+    const guntaeText = normalizeString(row[5]); // F열 (근태현황)
+    const hasGuntaeIssue = (guntaeText !== null) || 
+      (normalizeString(row[colIdxAC]) !== null || normalizeString(row[colIdxAD]) !== null) ||
+      (normalizeString(row[colIdxAI]) !== null || normalizeString(row[colIdxAJ]) !== null) ||
+      (normalizeString(row[colIdxAN]) !== null || normalizeString(row[colIdxAO]) !== null) ||
+      (normalizeString(row[colIdxAV]) !== null || normalizeString(row[colIdxAW]) !== null);
+
+    // [규칙 4] 근태현황에 특별한 이슈가 없는 정상 근로일 상태에서
+    // 출근이나 퇴근 기록이 하나라도 없는(카드 미태그 누락 등) 경우에는 초과근무 대상에서 제외
+    if (!hasGuntaeIssue && (checkIn === null || checkOut === null)) {
+      cardMissingExcludedRows++;
       debugRows.push({
         rowNum,
         dateStr,
@@ -353,8 +440,8 @@ export function parseExcelFile(buffer: Buffer, filename: string): FileParseResul
         checkOut,
         rawOvertime,
         parsedOvertimeMinutes: 0,
-        status: 'excluded_business_trip',
-        reason: '출근 및 퇴근 기록이 모두 없어 출장으로 간주하여 제외되었습니다.'
+        status: 'excluded_card_missing',
+        reason: '근태 이슈가 없는 정상 근무일이나 출근 또는 퇴근 카드가 누락되어 집계에서 제외되었습니다.'
       });
       continue;
     }
@@ -378,23 +465,123 @@ export function parseExcelFile(buffer: Buffer, filename: string): FileParseResul
       continue;
     }
 
-    // 초과근무 시간 파싱
+    // [휴일/주말 카드 미기록 제외 규칙]
+    // 구분(H열)이 주말 또는 휴일인 경우, 실제 카드 출근(checkIn)과 퇴근(checkOut)이 둘 다 비어 있다면
+    // 다른 근태 이슈 여부와 무관하게 무조건 초과근무 집계에서 배제
+    if ((category === '주말' || category === '휴일') && checkIn === null && checkOut === null) {
+      businessTripExcludedRows++;
+      debugRows.push({
+        rowNum,
+        dateStr,
+        dayOfWeek,
+        category: categoryVal,
+        checkIn: null,
+        checkOut: null,
+        rawOvertime,
+        parsedOvertimeMinutes: 0,
+        status: 'excluded_business_trip',
+        reason: '주말/휴일에는 실제 출퇴근 카드 기록이 존재하지 않아 집계에서 제외되었습니다.'
+      });
+      continue;
+    }
+
+    // [규칙 2 & 3] 근태 조각들(출퇴근, 관내출장, 관외출장, 대외활동, 휴가)을 수집하여 병합
+    const segments: TimeInterval[] = [];
+
+    // 1. 실제 출/퇴근 카드 시간 구간 (둘 다 있어야 실제 근무 범위로 생성)
+    if (checkIn !== null && checkOut !== null) {
+      const ci = parseOvertimeToMinutes(checkIn);
+      const co = parseOvertimeToMinutes(checkOut);
+      if (ci > 0 && co > 0 && co > ci) {
+        segments.push({ start: ci, end: co });
+      }
+    }
+
+    // 2. 관내출장 시작/종료 구간
+    const valAC = normalizeString(row[colIdxAC]);
+    const valAD = normalizeString(row[colIdxAD]);
+    if (valAC !== null && valAD !== null) {
+      const s = parseOvertimeToMinutes(valAC);
+      const e = parseOvertimeToMinutes(valAD);
+      if (s > 0 && e > 0 && e > s) segments.push({ start: s, end: e });
+    }
+
+    // 3. 관외출장 시작/종료 구간
+    const valAI = normalizeString(row[colIdxAI]);
+    const valAJ = normalizeString(row[colIdxAJ]);
+    if (valAI !== null && valAJ !== null) {
+      const s = parseOvertimeToMinutes(valAI);
+      const e = parseOvertimeToMinutes(valAJ);
+      if (s > 0 && e > 0 && e > s) segments.push({ start: s, end: e });
+    }
+
+    // 4. 대외활동 시작/종료 구간
+    const valAN = normalizeString(row[colIdxAN]);
+    const valAO = normalizeString(row[colIdxAO]);
+    if (valAN !== null && valAO !== null) {
+      const s = parseOvertimeToMinutes(valAN);
+      const e = parseOvertimeToMinutes(valAO);
+      if (s > 0 && e > 0 && e > s) segments.push({ start: s, end: e });
+    }
+
+    // 5. 휴가 시작/종료 구간
+    const valAV = normalizeString(row[colIdxAV]);
+    const valAW = normalizeString(row[colIdxAW]);
+    if (valAV !== null && valAW !== null) {
+      const s = parseOvertimeToMinutes(valAV);
+      const e = parseOvertimeToMinutes(valAW);
+      if (s > 0 && e > 0 && e > s) segments.push({ start: s, end: e });
+    }
+
+    // 6. 출장 간주 행의 전역 방어 (근태 이슈는 있으나 수집된 근무 시간 구간이 단 하나도 없을 때)
+    if (segments.length === 0) {
+      businessTripExcludedRows++;
+      debugRows.push({
+        rowNum,
+        dateStr,
+        dayOfWeek,
+        category: categoryVal,
+        checkIn,
+        checkOut,
+        rawOvertime,
+        parsedOvertimeMinutes: 0,
+        status: 'excluded_business_trip',
+        reason: '출장/휴가 등으로 실제 기록된 근무 시간 세그먼트가 존재하지 않아 제외되었습니다.'
+      });
+      continue;
+    }
+
+    // 시간 구간 병합 (Merge intervals)
+    const merged = mergeIntervals(segments);
+
+    // 초과근무 시간 파싱 및 계산
     try {
       let overtimeMinutes = 0;
       if (category === '평일') {
-        overtimeMinutes = parseOvertimeToMinutes(rawOvertime);
-      } else {
-        // 주말, 휴일의 경우: 퇴근 - 출근 차이로 근무시간 계산
-        const checkInMin = parseOvertimeToMinutes(checkIn);
-        const checkOutMin = parseOvertimeToMinutes(checkOut);
-        
-        if (checkInMin > 0 && checkOutMin > 0) {
-          const diff = checkOutMin - checkInMin;
-          overtimeMinutes = diff > 0 ? diff : 0;
-        } else {
-          overtimeMinutes = 0;
+        // 근무유형(D열) 컬럼 확보 및 시차출퇴근 여부 판별
+        const workType = normalizeString(row[colIdxD]);
+        const isSicha = workType !== null && workType.includes('시차출퇴근');
+
+        let sEnd = 18 * 60; // 일반근무인 경우 소정종료시간은 무조건 18:00 (1080분)로 고정
+
+        if (isSicha) {
+          // 근무유형이 "시차출퇴근형"인 경우에만 엑셀 N열(소정종료)에 명시된 당일 유동적인 시각을 반영
+          const schedEnd = normalizeString(row[colIdxN]);
+          sEnd = parseOvertimeToMinutes(schedEnd || '18:00');
         }
+
+        // 병합된 모든 근무 범위의 최종 종료 시간
+        const actualEnd = merged[merged.length - 1].end;
+
+        // 오전 조기출근은 전면 제외하고, 실제 최종 퇴근시간(actualEnd)과 소정종료시간(sEnd)의 차이만 오후 초과근무로 가산
+        overtimeMinutes = Math.max(0, actualEnd - sEnd);
+      } else {
+        // [규칙 2 & 3] 주말, 휴일의 경우: 소정 차감 없이 병합된 총 근무시간을 고스란히 초과근무로 인정
+        overtimeMinutes = merged.reduce((acc, curr) => acc + (curr.end - curr.start), 0);
       }
+
+      // 사내 규정: 초과근무 4시간마다 30분씩 휴게시간 자동 제외
+      overtimeMinutes = deductBreakTime(overtimeMinutes);
       
       if (overtimeMinutes < 0) {
         throw new Error('초과근무 시간이 음수입니다.');
@@ -448,6 +635,7 @@ export function parseExcelFile(buffer: Buffer, filename: string): FileParseResul
     processedRows,
     subtotalExcludedRows,
     businessTripExcludedRows,
+    cardMissingExcludedRows,
     unknownCategoryExcludedRows,
     duplicateExcludedRows,
     failedRows,

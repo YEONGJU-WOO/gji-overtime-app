@@ -471,6 +471,9 @@ export default function OvertimeDashboard() {
                         <th className={styles.th} onClick={() => requestSort('files', 'businessTripExcludedRows')}>
                           출장제외 {renderSortIcon('files', 'businessTripExcludedRows')}
                         </th>
+                        <th className={styles.th} onClick={() => requestSort('files', 'cardMissingExcludedRows')}>
+                          미태그제외 {renderSortIcon('files', 'cardMissingExcludedRows')}
+                        </th>
                         <th className={styles.th} onClick={() => requestSort('files', 'duplicateExcludedRows')}>
                           중복제외 {renderSortIcon('files', 'duplicateExcludedRows')}
                         </th>
@@ -501,6 +504,7 @@ export default function OvertimeDashboard() {
                             </td>
                             <td className={styles.td}>{row.subtotalExcludedRows}</td>
                             <td className={styles.td}>{row.businessTripExcludedRows}</td>
+                            <td className={styles.td}>{row.cardMissingExcludedRows}</td>
                             <td className={styles.td}>{row.duplicateExcludedRows}</td>
                             <td className={styles.td} style={{ fontWeight: '600' }}>
                               {formatTime(row.totalMinutes)}
@@ -563,6 +567,9 @@ export default function OvertimeDashboard() {
                 </span>
                 <span className={`${styles.badge} ${styles.badgeWarning}`}>
                   제외된 출장: {fileResults[debugFileIdx].businessTripExcludedRows}개
+                </span>
+                <span className={`${styles.badge} ${styles.badgeWarning}`} style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: 'rgb(239, 68, 68)' }}>
+                  카드 미태그 제외: {fileResults[debugFileIdx].cardMissingExcludedRows}개
                 </span>
                 <span className={`${styles.badge} ${styles.badgeWarning}`}>
                   제외된 중복일: {fileResults[debugFileIdx].duplicateExcludedRows}개
@@ -627,6 +634,12 @@ export default function OvertimeDashboard() {
                           {dRow.status === 'excluded_business_trip' && (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                               <span className={`${styles.badge} ${styles.badgeWarning}`}>출장 간주 제외</span>
+                              <span style={{ fontSize: '0.7rem', color: 'var(--muted)' }}>{dRow.reason}</span>
+                            </div>
+                          )}
+                          {dRow.status === 'excluded_card_missing' && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              <span className={`${styles.badge} ${styles.badgeWarning}`} style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: 'rgb(239, 68, 68)' }}>카드 미태그 제외</span>
                               <span style={{ fontSize: '0.7rem', color: 'var(--muted)' }}>{dRow.reason}</span>
                             </div>
                           )}
